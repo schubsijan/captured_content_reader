@@ -21,10 +21,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         ? ref.watch(readArticlesProvider)
         : ref.watch(unreadArticlesProvider);
 
-    final title = widget.isArchive ? "Archiv" : "Meine Bibliothek";
-
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
       body: RefreshIndicator(
         onRefresh: () async {
           await ref.read(librarySyncServiceProvider).syncFileSystemToDatabase();

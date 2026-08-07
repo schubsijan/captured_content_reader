@@ -17,6 +17,7 @@ abstract class ArticleMeta with _$ArticleMeta {
     DateTime? readAt, // null = unread, timestamp = read
     @Default(0.0) double progress,
     String? note,
+    @Default(false) bool readerMode,
   }) = _ArticleMeta;
 
   factory ArticleMeta.fromJson(Map<String, dynamic> json) =>

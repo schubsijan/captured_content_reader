@@ -29,47 +29,279 @@ class CleanReadEngine {
 
     this.isDraggingHandle = van.state(false);
 
-    this.selectionTimer = null;
-    this.retryTimer = null;
-    this.isUserInteraction = false;
-    this.lastInteractTimestamp = 0;
+    this.selectionActive = false;
+    this.selecting = false;
+    this.armTimer = null;
+    this.startPoint = null;
+    this.dragMoved = false;
+    this.pointerType = null;
+    this.selStart = null;
+    this.selEnd = null;
+    this.selOrigin = null;
+    this.justCommitted = 0;
+    this.dragPointerType = null;
+    this.autoScrollRaf = null;
+    this.autoScrollSpeed = 0;
+    this.lastPointerX = null;
+    this.lastPointerY = null;
 
+    this._injectSelectionStyles();
     this._attachSelectionListener();
     this._attachOutsideClickListener();
     this._renderColorMenu();
     this._renderHandlesContainer();
+    this._renderLens(); // NEU: Initialisiert die Lupen-UI
+  }
+
+  _injectSelectionStyles() {
+    const style = document.createElement('style');
+    style.textContent = `
+      body {
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+      }
+    `;
+    document.head.appendChild(style);
   }
 
   _attachSelectionListener() {
-    document.addEventListener('pointerdown', () => {
-      this.isUserInteraction = true;
-      this.lastInteractTimestamp = Date.now();
+    document.addEventListener('pointerdown', (e) => {
+      if (this.isDraggingHandle.val) return;
+      if (this.selecting) return;
+      if (e.target.closest('button') || e.target.closest(`.${this.handleClass}`)) return;
+      const caret = this._getSafeCaretPosition(e.clientX, e.clientY);
+      if (!caret) return;
+      this.selecting = true;
+      this.pointerType = e.pointerType || 'mouse';
+      this.startPoint = { x: e.clientX, y: e.clientY };
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+      this.dragMoved = false;
+      this.selStart = null;
+      this.selEnd = null;
+      if (this.pointerType === 'mouse') {
+        this._beginSelection(caret);
+      } else {
+        const touchX = e.clientX;
+        const touchY = e.clientY;
+        this.armTimer = setTimeout(() => {
+          this.armTimer = null;
+          if (!this.selecting) return;
+          this._beginSelection(caret);
+        }, 450);
+      }
     }, { passive: true });
 
-    document.addEventListener('pointermove', () => {
-      this.lastInteractTimestamp = Date.now();
+    document.addEventListener('pointermove', (e) => {
+      if (!this.selecting) return;
+      if (this.startPoint) {
+        const dx = e.clientX - this.startPoint.x;
+        const dy = e.clientY - this.startPoint.y;
+        if (!this.dragMoved && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+          this.dragMoved = true;
+          if (this.armTimer) {
+            clearTimeout(this.armTimer);
+            this.armTimer = null;
+          }
+          if (!this.selectionActive) return;
+        }
+      }
+      if (!this.selectionActive) return;
+      const caret = this._getSafeCaretPosition(e.clientX, e.clientY);
+      if (!caret) return;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+      this._updateSelectionRange(caret);
+      this._updateLens(e.clientX, e.clientY);
+      this._updateAutoScroll(e.clientY, () => {
+        if (this.lastPointerX != null && this.lastPointerY != null) {
+          const caret = this._getSafeCaretPosition(this.lastPointerX, this.lastPointerY);
+          if (caret) {
+            this._updateSelectionRange(caret);
+            this._updateLens(this.lastPointerX, this.lastPointerY);
+          }
+        }
+      });
     }, { passive: true });
 
     document.addEventListener('pointerup', () => {
-      this.isUserInteraction = false;
-      if (this.isDraggingHandle.val) return;
-      if (this.retryTimer) clearTimeout(this.retryTimer);
-      this.retryTimer = setTimeout(() => this._attemptHighlight(), 50);
+      if (!this.selecting) return;
+      this.selecting = false;
+      if (this.armTimer) {
+        clearTimeout(this.armTimer);
+        this.armTimer = null;
+      }
+      if (this.selectionActive) {
+        this._finishSelection();
+      } else {
+        this.startPoint = null;
+      }
+    }, { passive: true });
+
+    document.addEventListener('pointercancel', () => {
+      if (this.armTimer) {
+        clearTimeout(this.armTimer);
+        this.armTimer = null;
+      }
+      this.selecting = false;
+      this.startPoint = null;
+      if (this.selectionActive) this._cancelSelection();
     });
 
-    document.addEventListener('selectionchange', () => {
-      if (this.isDraggingHandle.val) return;
-      if (this.selectionTimer) clearTimeout(this.selectionTimer);
-      this.selectionTimer = setTimeout(() => {
-        this._attemptHighlight();
-      }, 600);
+    document.addEventListener('contextmenu', (e) => {
+      if (this.selecting || this.selectionActive) e.preventDefault();
     });
+
+    this._scrollLockHandler = (e) => e.preventDefault();
+  }
+
+  _beginSelection(caret) {
+    this.selectionActive = true;
+    this.selOrigin = this._snapToWord(caret);
+    this.selStart = { node: this.selOrigin.node, offset: this.selOrigin.start };
+    this.selEnd = { node: this.selOrigin.node, offset: this.selOrigin.end };
+    document.addEventListener('touchmove', this._scrollLockHandler, { passive: false });
+    this._updateSelectionPreview();
+
+    this._showLens();
+    if (this.lastPointerX != null && this.lastPointerY != null) {
+      this._updateLens(this.lastPointerX, this.lastPointerY);
+    }
+  }
+
+  _updateSelectionRange(caret) {
+    this.selEnd = caret;
+    this._updateSelectionPreview();
+  }
+
+  _updateSelectionPreview() {
+    const range = this._buildRange();
+    if (range) this._renderPreview(range, this.currentDefaultColor);
+  }
+
+  _updateAutoScroll(clientY, onTick) {
+    if (!this.selectionActive && !this.isDraggingHandle.val) return;
+    const margin = 120;
+    const maxSpeed = 10;
+    const ramp = (dist) => Math.pow(Math.min(1, 1 - dist / margin), 0.4);
+    let speed = 0;
+    if (clientY < margin) {
+      speed = -maxSpeed * ramp(clientY);
+    } else if (clientY > window.innerHeight - margin) {
+      speed = maxSpeed * ramp(window.innerHeight - clientY);
+    }
+    this.autoScrollSpeed = speed;
+    if (speed !== 0 && !this.autoScrollRaf) {
+      const tick = () => {
+        if ((!this.selectionActive && !this.isDraggingHandle.val) || this.autoScrollSpeed === 0) {
+          this.autoScrollRaf = null;
+          return;
+        }
+        if ((this.autoScrollSpeed < 0 && window.scrollY <= 0) ||
+          (this.autoScrollSpeed > 0 && window.scrollY + window.innerHeight >= document.documentElement.scrollHeight)) {
+          this.autoScrollRaf = null;
+          return;
+        }
+        window.scrollBy({ top: this.autoScrollSpeed, behavior: 'instant' });
+        if (onTick) onTick();
+        this.autoScrollRaf = requestAnimationFrame(tick);
+      };
+      this.autoScrollRaf = requestAnimationFrame(tick);
+    }
+  }
+
+  _buildRange() {
+    if (!this.selStart || !this.selEnd || !this.selOrigin) return null;
+    const range = document.createRange();
+
+    if (this._caretBefore(this.selEnd, this.selStart)) {
+      // Wir ziehen nach links/oben (rückwärts)
+      // Der Start ist der aktuelle Finger, das Ende bleibt fix das ENDE des ursprünglichen Wortes
+      range.setStart(this.selEnd.node, this.selEnd.offset);
+      range.setEnd(this.selOrigin.node, this.selOrigin.end);
+    } else {
+      // Wir ziehen nach rechts/unten (vorwärts)
+      // Der Start bleibt fix der ANFANG des ursprünglichen Wortes
+      range.setStart(this.selOrigin.node, this.selOrigin.start);
+
+      const originEndCaret = { node: this.selOrigin.node, offset: this.selOrigin.end };
+      // Solange der Finger noch innerhalb des allerersten Wortes ist, markieren wir es trotzdem voll
+      if (this._caretBefore(this.selEnd, originEndCaret)) {
+        range.setEnd(this.selOrigin.node, this.selOrigin.end);
+      } else {
+        range.setEnd(this.selEnd.node, this.selEnd.offset);
+      }
+    }
+    return range;
+  }
+
+  _caretBefore(a, b) {
+    const ra = document.createRange();
+    ra.setStart(a.node, a.offset);
+    ra.collapse(true);
+    const rb = document.createRange();
+    rb.setStart(b.node, b.offset);
+    rb.collapse(true);
+    return ra.compareBoundaryPoints(Range.START_TO_START, rb) < 0;
+  }
+
+  _snapToWord(caret) {
+    const node = caret.node;
+    const text = node.textContent;
+    let start = caret.offset;
+    let end = caret.offset;
+    while (start > 0 && !/\s/.test(text[start - 1])) start--;
+    while (end < text.length && !/\s/.test(text[end])) end++;
+    return { node, start, end };
+  }
+
+  _finishSelection() {
+    this._hideLens();
+    this._removeScrollLock();
+    this._removePreview();
+    const range = this._buildRange();
+    const pointerType = this.pointerType;
+    this.selectionActive = false;
+    this.startPoint = null;
+    this.selStart = null;
+    this.selEnd = null;
+    this.selOrigin = null;
+    if (!range || range.collapsed) return;
+    if (pointerType === 'mouse' && !this.dragMoved) return;
+    const id = this._generateUUID();
+    const color = this.currentDefaultColor;
+    const type = this.currentDefaultType;
+    const serializedData = this._serializeRange(range, color, id, null, [], type);
+    this._highlightRangeSecure(range, color, id, type);
+    this.activeColor.val = color;
+    this.activeType.val = type;
+    this.activeHighlightId.val = id;
+    this.justCommitted = Date.now();
+    this._sendToFlutter('create', serializedData);
+    this._updateHandles(id);
+  }
+
+  _cancelSelection() {
+    this._hideLens();
+    this._removeScrollLock();
+    this._removePreview();
+    this.selectionActive = false;
+    this.startPoint = null;
+    this.selStart = null;
+    this.selEnd = null;
+    this.selOrigin = null;
+  }
+
+  _removeScrollLock() {
+    document.removeEventListener('touchmove', this._scrollLockHandler, { passive: false });
   }
 
   _attachOutsideClickListener() {
     // Use capture phase so this runs BEFORE the highlight's onclick
     document.addEventListener('click', (e) => {
       if (this.isDraggingHandle.val) return;
+      if (Date.now() - this.justCommitted < 300) return;
       if (e.target.closest(`.${this.handleClass}`)) return;
 
       // Don't close when clicking on buttons (color menu, type buttons, etc.)
@@ -100,28 +332,6 @@ class CleanReadEngine {
     }, { passive: true });
   }
 
-  _attemptHighlight() {
-    const now = Date.now();
-    if (this.isUserInteraction) {
-      if (now - this.lastInteractTimestamp > 800) {
-        this.isUserInteraction = false;
-        this._handleSelectionChange();
-        return;
-      }
-      if (this.retryTimer) clearTimeout(this.retryTimer);
-      this.retryTimer = setTimeout(() => this._attemptHighlight(), 200);
-      return;
-    }
-    this._handleSelectionChange();
-  }
-
-  _handleSelectionChange() {
-    const selection = window.getSelection();
-    if (!selection.isCollapsed && selection.toString().trim().length > 0) {
-      this.createHighlightFromSelection(selection);
-    }
-  }
-
   createHighlightFromSelection(selection) {
     try {
       const range = selection.getRangeAt(0);
@@ -143,32 +353,46 @@ class CleanReadEngine {
   }
 
   _renderColorMenu() {
+    const F = 'font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important; font-size: 13px !important; line-height: 1.4 !important; letter-spacing: normal !important; text-transform: none !important; text-decoration: none !important;';
+
     const menu = div({
+      class: 'cr-menu', // Klasse für sauberes Klonen ignorieren
       style: () => `
-            position: fixed;
-            bottom: ${this.activeHighlightId.val && !this.isDraggingHandle.val ? '50px' : '-240px'};
-            left: 50%;
-            transform: translateX(-50%);
-            background: white;
-            padding: 12px;
-            border-radius: 20px;
-            box-shadow: 0 8px 30px rgba(0,0,0,0.2);
-            display: flex;
-            flex-direction: column;
-            gap: 12px;
-            z-index: 99999;
-            transition: bottom 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-            width: max-content;
+            position: fixed !important;
+            bottom: ${this.activeHighlightId.val && !this.isDraggingHandle.val ? '50px' : '-280px'} !important;
+            left: 50% !important;
+            transform: translateX(-50%) !important;
+            z-index: 2147483647 !important;
+            width: max-content !important;
+            max-width: calc(100vw - 32px) !important;
+            box-sizing: border-box !important;
+            display: flex !important;
+            flex-direction: column !important;
+            gap: 12px !important;
+            align-items: stretch !important;
+            background: #ffffff !important;
+            color: #222222 !important;
+            padding: 12px !important;
+            margin: 0 !important;
+            border: none !important;
+            border-radius: 20px !important;
+            box-shadow: 0 8px 30px rgba(0,0,0,0.25) !important;
+            transition: bottom 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) !important;
+            overflow-x: auto !important;
+            ${F}
         `
     },
-      div({ style: "display: flex; gap: 8px; align-items: center;" },
+      div({ style: `display: flex !important; gap: 8px !important; align-items: center !important; ${F}` },
         this.colors.map(c =>
           button({
             style: () => `
-                    width: 28px; height: 28px; border-radius: 50%;
-                    border: 2px solid ${this.activeColor.val === c.hex ? '#333' : 'transparent'};
-                    background-color: ${c.hex};
-                    cursor: pointer;
+                    width: 28px !important; height: 28px !important; border-radius: 50% !important;
+                    border: 2px solid ${this.activeColor.val === c.hex ? '#333' : 'transparent'} !important;
+                    background-color: ${c.hex} !important;
+                    cursor: pointer !important;
+                    padding: 0 !important; margin: 0 !important;
+                    box-shadow: none !important; outline: none !important;
+                    appearance: none !important; -webkit-appearance: none !important;
                 `,
             onclick: (e) => {
               e.preventDefault();
@@ -177,15 +401,15 @@ class CleanReadEngine {
             }
           })
         ),
-        div({ style: "width: 1px; background: #eee; height: 20px; margin: 0 4px;" }),
+        div({ style: "width: 1px !important; background: #eee !important; height: 20px !important; margin: 0 4px !important;" }),
         button({
-          style: "background: none; border: none; font-size: 18px; cursor: pointer;",
+          style: `background: none !important; border: none !important; font-size: 18px !important; cursor: pointer !important; padding: 0 2px !important; color: #222222 !important; ${F}`,
           onclick: () => this.copyHighlightText(this.activeHighlightId.val)
         }, "📋")
       ),
-      div({ style: "display: flex; gap: 10px; align-items: center; border-top: 1px solid #eee; padding-top: 8px;" },
+      div({ style: `display: flex !important; gap: 10px !important; align-items: center !important; border-top: 1px solid #eee !important; padding-top: 8px !important; ${F}` },
         button({
-          style: () => `border: none; background: ${this.activeType.val === 'highlight' ? '#eee' : 'transparent'}; padding: 4px 12px; border-radius: 8px; font-size: 13px; font-weight: bold; transition: background 0.2s;`,
+          style: () => `border: none !important; background: ${this.activeType.val === 'highlight' ? '#eee' : 'transparent'} !important; padding: 4px 12px !important; border-radius: 8px !important; font-weight: bold !important; transition: background 0.2s !important; cursor: pointer !important; color: #222222 !important; ${F}`,
           onclick: (e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -193,7 +417,7 @@ class CleanReadEngine {
           }
         }, "Marker"),
         button({
-          style: () => `border: none; background: ${this.activeType.val === 'underline' ? '#eee' : 'transparent'}; padding: 4px 12px; border-radius: 8px; font-size: 13px; font-weight: bold; transition: background 0.2s;`,
+          style: () => `border: none !important; background: ${this.activeType.val === 'underline' ? '#eee' : 'transparent'} !important; padding: 4px 12px !important; border-radius: 8px !important; font-weight: bold !important; transition: background 0.2s !important; cursor: pointer !important; color: #222222 !important; ${F}`,
           onclick: (e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -201,14 +425,14 @@ class CleanReadEngine {
           }
         }, "Unterstreichen"),
 
-        div({ style: "flex-grow: 1; min-width: 10px;" }),
+        div({ style: "flex-grow: 1 !important; min-width: 10px !important;" }),
 
         button({
-          style: "background: none; border: none; font-size: 18px; cursor: pointer;",
+          style: `background: none !important; border: none !important; font-size: 18px !important; cursor: pointer !important; color: #222222 !important; ${F}`,
           onclick: () => this._sendToFlutter('edit_note', { id: this.activeHighlightId.val })
         }, "📝"),
         button({
-          style: "background: none; border: none; font-size: 18px; cursor: pointer;",
+          style: `background: none !important; border: none !important; font-size: 18px !important; cursor: pointer !important; color: #222222 !important; ${F}`,
           onclick: () => this.deleteHighlight(this.activeHighlightId.val)
         }, "🗑️")
       )
@@ -218,9 +442,113 @@ class CleanReadEngine {
 
   _renderHandlesContainer() {
     this.handlesContainer = div({
+      class: 'cr-handles-container', // Klasse für sauberes Klonen ignorieren
       style: 'position: absolute; top: 0; left: 0; width: 100%; height: 0; pointer-events: none; z-index: 10000;'
     });
     van.add(document.body, this.handlesContainer);
+  }
+
+  _renderLens() {
+    // Der innere Content, der gezoomt wird
+    this.lensContent = div({
+      style: 'position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform;'
+    });
+    // Layer für die Live-Vorschau des Highlights innerhalb der Lupe
+    this.lensPreview = div({
+      style: 'position: absolute; left: 0; top: 0; width: 100%; height: 0; pointer-events: none; z-index: 99999;'
+    });
+
+    // Die ovale Lupe selbst
+    this.lensWrapper = div({
+      class: 'cr-lens-wrapper', // Damit es sich nicht selbst im Clone wiederholt
+      style: `
+        position: absolute;
+        width: 140px;
+        height: 84px;
+        border-radius: 50%; /* Ovale Pillenform durch angepasste Breite/Höhe */
+        box-shadow: 0 6px 20px rgba(0,0,0,0.2), 0 0 0 1px rgba(0,0,0,0.05) inset;
+        background-color: #fff;
+        border: 2px solid #ccc;
+        overflow: hidden;
+        pointer-events: none;
+        z-index: 2147483647;
+        display: none;
+        transform: translate(-50%, -100%);
+        margin-top: -35px; /* Abstand über dem Finger */
+        will-change: left, top;
+      `
+    }, this.lensContent);
+
+    van.add(document.body, this.lensWrapper);
+  }
+
+  _showLens() {
+    // Klonen des kompletten Body für den perfekten Zoom-Effekt inklusive Formatierung
+    const clone = document.body.cloneNode(true);
+
+    // WICHTIG: Damit der Text nicht schmal zusammenfällt (shrink-to-fit), 
+    // zwingen wir den Container auf die exakte Breite des Viewports.
+    this.lensContent.style.width = document.documentElement.clientWidth + 'px';
+
+    // Die exakten berechneten CSS-Dimensionen des Bodys auf den Klon übertragen,
+    // damit Zeilenumbrüche und das Layout 100% identisch bleiben.
+    const computedStyle = window.getComputedStyle(document.body);
+    clone.style.width = computedStyle.width;
+    clone.style.minWidth = computedStyle.minWidth;
+    clone.style.maxWidth = computedStyle.maxWidth;
+    clone.style.margin = computedStyle.margin;
+    clone.style.padding = computedStyle.padding;
+    clone.style.boxSizing = computedStyle.boxSizing;
+    // Relative Positionierung, falls static, damit unsere absoluten Koordinaten exakt deckungsgleich bleiben
+    clone.style.position = computedStyle.position === 'static' ? 'relative' : computedStyle.position;
+
+    // UI-Elemente entfernen, um endlose Loops oder optische Störungen in der Lupe zu vermeiden
+    const toRemove = clone.querySelectorAll('.cr-handles-container, .cr-menu, .cr-lens-wrapper');
+    toRemove.forEach(el => el.remove());
+
+    // Alte Preview-Layer aus dem Clone löschen (wir hängen den aktuellen Layer manuell an)
+    const existingPreview = clone.querySelector('.cr-preview-layer');
+    if (existingPreview) existingPreview.remove();
+
+    this.lensContent.innerHTML = '';
+    this.lensContent.appendChild(clone);
+    this.lensContent.appendChild(this.lensPreview);
+
+    this.lensWrapper.style.display = 'block';
+  }
+
+  _updateLens(clientX, clientY) {
+    if (this.lensWrapper.style.display !== 'block') return;
+
+    // Position der Lupe auf der Seite
+    const pageX = clientX + window.scrollX;
+    const pageY = clientY + window.scrollY;
+
+    this.lensWrapper.style.left = pageX + 'px';
+    this.lensWrapper.style.top = pageY + 'px';
+
+    const scale = 1.35; // Der Vergrößerungsfaktor
+    const lw = 140; // Breite der Lupe
+    const lh = 84;  // Höhe der Lupe
+
+    // Verschiebe den geclonten Inhalt so, dass der Cursor (pageX/Y) in der Mitte der Lupe liegt
+    const tx = -pageX * scale + lw / 2;
+    const ty = -pageY * scale + lh / 2;
+
+    this.lensContent.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+
+    // Live-Preview aktualisieren, damit die Farbe während des Ziehens mitskaliert
+    if (this.previewLayer) {
+      this.lensPreview.innerHTML = this.previewLayer.innerHTML;
+    } else {
+      this.lensPreview.innerHTML = '';
+    }
+  }
+
+  _hideLens() {
+    this.lensWrapper.style.display = 'none';
+    this.lensContent.innerHTML = '';
+    this.lensPreview.innerHTML = '';
   }
 
   _clearHandles() {
@@ -304,6 +632,8 @@ class CleanReadEngine {
         el.style.textDecorationColor = newColor;
       } else {
         el.style.backgroundColor = newColor + '80';
+        el.style.textDecorationLine = 'none';
+        el.style.textDecorationColor = '';
       }
     });
     this._updateHandles(id);
@@ -324,9 +654,12 @@ class CleanReadEngine {
 
       if (newType === 'underline') {
         el.style.backgroundColor = 'transparent';
+        el.style.textDecorationLine = 'underline';
         el.style.textDecorationColor = color;
       } else {
         el.style.backgroundColor = color + '80';
+        el.style.textDecorationLine = 'none';
+        el.style.textDecorationColor = '';
       }
     });
     this._sendToFlutter('update', { id: id, type: newType });
@@ -394,7 +727,7 @@ class CleanReadEngine {
         "data-color": color,
         "data-type": type,
         style: type === 'underline'
-          ? `text-decoration-color: ${color}; background-color: transparent !important;`
+          ? `text-decoration-line: underline; text-decoration-color: ${color}; background-color: transparent !important;`
           : `background-color: ${color}80;`,
         onclick: (e) => {
           e.stopPropagation();
@@ -521,6 +854,7 @@ class CleanReadEngine {
   _renderPreview(range, color) {
     if (!this.previewLayer) {
       this.previewLayer = div({
+        class: 'cr-preview-layer', // Klasse für sauberes Klonen ignorieren
         style: 'position: absolute; top: 0; left: 0; width: 100%; height: 0; pointer-events: none; z-index: 9999;'
       });
       document.body.appendChild(this.previewLayer);
@@ -530,6 +864,9 @@ class CleanReadEngine {
     const scrollX = window.scrollX;
     const scrollY = window.scrollY;
     const type = this.currentDefaultType;
+    this.previewRange = range;
+    this.previewColor = color;
+    this.previewType = type;
 
     for (const rect of rects) {
       const el = div({
@@ -551,6 +888,9 @@ class CleanReadEngine {
   }
 
   _removePreview() {
+    this.previewRange = null;
+    this.previewColor = null;
+    this.previewType = null;
     if (this.previewLayer) {
       this.previewLayer.remove();
       this.previewLayer = null;
@@ -595,6 +935,7 @@ class CleanReadEngine {
     const handleElement = e.currentTarget;
     handleElement.setPointerCapture(e.pointerId);
     this.isDraggingHandle.val = true;
+    this.dragPointerType = e.pointerType || 'touch';
     document.body.style.userSelect = 'none';
     document.body.style.webkitUserSelect = 'none';
     const currentRange = this._reconstructRangeFromId(id);
@@ -618,8 +959,11 @@ class CleanReadEngine {
     handleElement.style.pointerEvents = 'auto';
     let lastValidRange = null;
 
-    const onPointerMove = (moveEvent) => {
-      const caretInfo = this._getSafeCaretPosition(moveEvent.clientX, moveEvent.clientY);
+    // Aktiviere Lupe sobald der Drag startet
+    this._showLens();
+
+    const dragMove = (clientX, clientY) => {
+      const caretInfo = this._getSafeCaretPosition(clientX, clientY);
       if (!caretInfo) return;
       const anchorNode = document.getElementById('cr-drag-anchor');
       if (!anchorNode) return;
@@ -639,13 +983,31 @@ class CleanReadEngine {
       lastValidRange = newRange;
       this._renderPreview(newRange, color);
       this._updateHandlesFromRange(newRange);
+
+      // Aktualisiere Lupen-Koordinaten und Inhalt
+      this._updateLens(clientX, clientY);
+    };
+
+    const onPointerMove = (moveEvent) => {
+      this.lastPointerX = moveEvent.clientX;
+      this.lastPointerY = moveEvent.clientY;
+      dragMove(moveEvent.clientX, moveEvent.clientY);
+      this._updateAutoScroll(moveEvent.clientY, () => {
+        if (this.lastPointerX != null && this.lastPointerY != null) {
+          dragMove(this.lastPointerX, this.lastPointerY);
+        }
+      });
     };
 
     const onPointerUp = (upEvent) => {
       handleElement.releasePointerCapture(upEvent.pointerId);
       handleElement.removeEventListener('pointermove', onPointerMove);
       handleElement.removeEventListener('pointerup', onPointerUp);
+
+      this._hideLens(); // Lupe ausblenden
+
       this.isDraggingHandle.val = false;
+      this.dragPointerType = null;
       document.body.style.userSelect = '';
       document.body.style.webkitUserSelect = '';
       this.handlesContainer.style.pointerEvents = 'none';

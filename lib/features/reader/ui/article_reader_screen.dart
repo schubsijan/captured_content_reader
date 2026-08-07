@@ -1,5 +1,5 @@
-import 'dart:io';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -96,6 +96,16 @@ class _ArticleReaderScreenState extends ConsumerState<ArticleReaderScreen> {
       return;
     }
 
+    // Prüfen, ob der Artikel im Readerview-Modus gespeichert wurde
+    final metaFile = File(p.join(appDir.path, widget.articleId, 'meta.json'));
+    bool isReaderMode = false;
+    if (await metaFile.exists()) {
+      try {
+        final metaData = jsonDecode(await metaFile.readAsString());
+        isReaderMode = metaData['readerMode'] == true;
+      } catch (_) {}
+    }
+
     final controller = WebViewController();
     final notifier = ref.read(
       readerControllerProvider(widget.articleId).notifier,
@@ -112,7 +122,7 @@ class _ArticleReaderScreenState extends ConsumerState<ArticleReaderScreen> {
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageFinished: (String url) async {
-            await _injectHighlightScripts(controller);
+            await _injectHighlightScripts(controller, readerMode: isReaderMode);
 
             final highlights = await notifier.highlightService.loadHighlights();
             if (highlights.isNotEmpty) {
@@ -164,7 +174,7 @@ class _ArticleReaderScreenState extends ConsumerState<ArticleReaderScreen> {
     notifier.initWebView(controller);
   }
 
-  Future<void> _injectHighlightScripts(WebViewController controller) async {
+  Future<void> _injectHighlightScripts(WebViewController controller, {bool readerMode = false}) async {
     try {
       final vanJs = await rootBundle.loadString(
         'assets/js/van-1.6.0.nomodule.min.js',
@@ -177,6 +187,32 @@ class _ArticleReaderScreenState extends ConsumerState<ArticleReaderScreen> {
       await controller.runJavaScript(vanJs);
       await controller.runJavaScript(appJs);
       await controller.runJavaScript(scrollJs);
+
+      final RenderBox? renderBox =
+          _headerKey.currentContext?.findRenderObject() as RenderBox?;
+      double headerHeight = (renderBox != null && renderBox.hasSize)
+          ? renderBox.size.height
+          : MediaQuery.of(context).padding.top + kToolbarHeight + 100;
+
+      final double navBarHeight = MediaQuery.of(context).viewPadding.bottom;
+      final double bottomPadding = navBarHeight + 30;
+
+      await controller.runJavaScript("""
+        document.body.style.paddingTop = '${headerHeight}px';
+        document.body.style.paddingBottom = '${bottomPadding}px';
+      """);
+
+      if (readerMode) {
+        await controller.runJavaScript("""
+const rstyle = document.createElement('style');
+rstyle.innerHTML = 'img, iframe { max-width: 100% !important; height: auto !important; }';
+document.head.appendChild(rstyle);
+""");
+        final readerSettingsJs = await rootBundle.loadString(
+          'assets/js/reader_settings.js',
+        );
+        await controller.runJavaScript(readerSettingsJs);
+      }
 
       await controller.runJavaScript("""
 const style = document.createElement('style');
@@ -212,20 +248,6 @@ const style = document.createElement('style');
     }
   `;
   document.head.appendChild(style);     """);
-
-      final RenderBox? renderBox =
-          _headerKey.currentContext?.findRenderObject() as RenderBox?;
-      double headerHeight = (renderBox != null && renderBox.hasSize)
-          ? renderBox.size.height
-          : MediaQuery.of(context).padding.top + kToolbarHeight + 100;
-
-      final double navBarHeight = MediaQuery.of(context).viewPadding.bottom;
-      final double bottomPadding = navBarHeight + 30;
-
-      await controller.runJavaScript("""
-        document.body.style.paddingTop = '${headerHeight}px';
-        document.body.style.paddingBottom = '${bottomPadding}px';
-      """);
     } catch (e) {
       print("JS Injection Error: $e");
     }

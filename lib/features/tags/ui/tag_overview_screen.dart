@@ -12,8 +12,8 @@ class TagOverviewScreen extends ConsumerWidget {
     final tagsAsync = ref.watch(tagListStreamProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Tags')),
-      body: tagsAsync.when(
+      body: SafeArea(
+        child: tagsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (err, _) => Center(child: Text('Fehler: $err')),
         data: (tags) {
@@ -86,7 +86,7 @@ class TagOverviewScreen extends ConsumerWidget {
                       } else if (value == 'delete') {
                         _showDeleteDialog(context, ref, tag);
                       }
-                    },
+        },
                     itemBuilder: (context) => [
                       const PopupMenuItem(
                         value: 'rename',
@@ -125,7 +125,8 @@ class TagOverviewScreen extends ConsumerWidget {
               );
             },
           );
-        },
+          },
+        ),
       ),
     );
   }

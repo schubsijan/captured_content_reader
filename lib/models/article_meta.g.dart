@@ -29,6 +29,7 @@ _ArticleMeta _$ArticleMetaFromJson(Map<String, dynamic> json) => _ArticleMeta(
           : null),
   progress: (json['progress'] as num?)?.toDouble() ?? 0.0,
   note: json['note'] as String?,
+  readerMode: json['readerMode'] as bool? ?? false,
 );
 
 Map<String, dynamic> _$ArticleMetaToJson(_ArticleMeta instance) =>
@@ -48,4 +49,5 @@ Map<String, dynamic> _$ArticleMetaToJson(_ArticleMeta instance) =>
           (instance.isRead ? DateTime.now().toIso8601String() : null),
       'progress': instance.progress,
       'note': instance.note,
+      'readerMode': instance.readerMode,
     };

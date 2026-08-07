@@ -59,6 +59,7 @@ class ArticleIngestionService {
               .toList() ??
           [],
       tags: [],
+      readerMode: rawMeta['readerMode'] == true,
     );
 
     // 4. Dateien schreiben (File-First!)

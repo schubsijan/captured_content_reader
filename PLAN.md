@@ -28,6 +28,7 @@ Gelingen alle vier, ist das Fundament geprüft. Die eigentliche Umsetzung baut d
 
 - [x] SPA-Modus: `adapter-static` mit `fallback: 'index.html'` plus `ssr = false` in `+layout.ts`. Bei SvelteKit 3 steht das laut Tauri-Template direkt im `sveltekit({...})`-Plugin in `vite.config.js`, eine eigene `svelte.config.js` ist nicht nötig.
 - [x] Tailwind v4 einbinden (`@tailwindcss/vite` in `vite.config.js`, `@import "tailwindcss"` in `app.css`).
+- [x] UI-Komponenten mit [shadcn-svelte](https://www.shadcn-svelte.com/) (Preset „Vega“). Komponenten kommen per `npx shadcn-svelte@latest add <name>` nach `src/lib/components/ui/`. SvelteKit 3 hat `$lib` abgeschafft: Importe laufen über `#lib` (`imports` in `package.json`) und brauchen die Dateiendung, z. B. `#lib/components/ui/button/index.js`.
 - [x] Demo-Inhalt (`greet`) entfernen, leere Routen anlegen: `/onboarding`, `/` (Liste), `/reader/[id]`.
 - [x] `npm run tauri android dev` auf einem echten Gerät starten (das Android-Projekt unter `src-tauri/gen/android` existiert bereits).
 - [x] Debugging einrichten: WebView-Konsole über `chrome://inspect` am Desktop-Chrome.
@@ -42,11 +43,13 @@ Vorbild: `lib/services/storage_access.dart`, `lib/features/onboarding/`.
 
 ### 1a Berechtigung `MANAGE_EXTERNAL_STORAGE`
 
-- [ ] Berechtigung in `src-tauri/gen/android/app/src/main/AndroidManifest.xml` eintragen.
-- [ ] Kotlin-Teil (kleines Tauri-Mobile-Plugin oder Code in der `MainActivity`) mit zwei Funktionen:
+- [x] Berechtigung in `src-tauri/gen/android/app/src/main/AndroidManifest.xml` eintragen.
+- [x] Lokales Tauri-Mobile-Plugin anlegen (`tauri plugin new --android`, z. B. unter `src-tauri/plugins/`), Kotlin-Klasse mit `@TauriPlugin`, Rust-Seite registriert es über `register_android_plugin`. Kein Code in der `MainActivity`: von dort gibt es keine eingebaute Brücke zum Frontend.
+- [x] Zwei `@Command`-Funktionen:
   - `hasAllFilesAccess()` → `Environment.isExternalStorageManager()`
-  - `requestAllFilesAccess()` → öffnet `Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION` für die App
-- [ ] Aus Svelte aufrufen. Nach der Rückkehr aus den Einstellungen (`visibilitychange` → `visible`) erneut prüfen.
+  - `requestAllFilesAccess()` → startet `Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION` für die App per `startActivityForResult(invoke, intent, "callback")`; die `@ActivityCallback`-Methode prüft nach der Rückkehr erneut `isExternalStorageManager()` und gibt das Ergebnis zurück.
+  - Hinweis: Die eingebauten `checkPermissions`/`requestPermissions` der Plugins helfen hier nicht, weil `MANAGE_EXTERNAL_STORAGE` keine Laufzeit-Berechtigung ist, sondern nur über die Einstellungen erteilt wird.
+- [x] Aus Svelte aufrufen: `await requestAllFilesAccess()` liefert direkt `true`/`false`, keine eigene Logik für die Rückkehr aus den Einstellungen (kein `visibilitychange`) nötig.
 - [ ] Linux: Schritt überspringen (Zugriff gilt als gegeben, wie in der Flutter-Version).
 
 **Prüffragen**
@@ -55,16 +58,55 @@ Vorbild: `lib/services/storage_access.dart`, `lib/features/onboarding/`.
 
 ### 1b Ordnerwahl
 
-- [ ] Erster Versuch: `@tauri-apps/plugin-dialog` mit `open({ directory: true })`.
-- [ ] **Prüfen, was auf Android zurückkommt:** ein normaler Pfad (`/storage/emulated/0/...`) oder eine `content://`-URI? Wird der Ordner-Modus auf Android überhaupt unterstützt?
-- [ ] Falls kein normaler Pfad zurückkommt, einen Ausweg wählen:
+- [x] Erster Versuch: `@tauri-apps/plugin-dialog` mit `open({ directory: true })`.
+- [x] **Prüfen, was auf Android zurückkommt:** ein normaler Pfad (`/storage/emulated/0/...`) oder eine `content://`-URI? Wird der Ordner-Modus auf Android überhaupt unterstützt?
+  - **Nein** (laut Quellcode, `tauri-plugin-dialog` 2.9.0): Auf Mobilgeräten liefert `directory: true` fest den Fehler `FolderPickerNotImplemented`, der Kotlin-Teil kennt nur Dateien.
+- [x] Falls kein normaler Pfad zurückkommt, einen Ausweg wählen: **A gewählt.** `pickFolder` im Plugin `storage-access` öffnet `ACTION_OPEN_DOCUMENT_TREE` und rechnet die URI um (`primary:`, `home:`, SD-Karte `XXXX-XXXX:`, `raw:`). Keine dauerhafte URI-Freigabe nötig, weil der Vollzugriff aus 1a gilt. Auf dem Desktop nutzt `pickFolder` intern `tauri-plugin-dialog`.
   - **A:** `content://`-Tree-URI im Kotlin-Teil in einen Pfad umrechnen (`primary:Documents/X` → `/storage/emulated/0/Documents/X`),
   - **B:** eigener, einfacher Ordner-Browser in Svelte über einen Rust-Befehl `list_dirs(path)` (mit der Berechtigung aus 1a reicht `std::fs`),
   - **C (Notlösung für den Spike):** Pfad als Text eingeben.
-- [ ] Gewählten Pfad mit `@tauri-apps/plugin-store` speichern (`settings.json`).
-- [ ] Startlogik: Ist ein Pfad gespeichert und die Berechtigung vorhanden, geht es zur Liste, sonst zum Onboarding.
+- [x] Gewählten Pfad mit `@tauri-apps/plugin-store` speichern (`settings.json`, Schlüssel `dataDir`, siehe `src/lib/settings.ts`).
+- [x] Startlogik: Ist ein Pfad gespeichert und die Berechtigung vorhanden, geht es zur Liste, sonst zum Onboarding (`src/routes/+page.ts`).
+- [x] Auf dem Gerät prüfen: Pfad für internen Speicher und ggf. SD-Karte richtig? Liegt er nach einem Neustart noch vor? (Ausgabe `pickFolder →` in der Konsole)
 
 **Fertig, wenn** nach einem Neustart der App der gewählte Ordner noch bekannt ist und direkt die Liste erscheint.
+
+### 1c Zustand in Klassen umziehen (Zielstruktur)
+
+Bevor weiterer Code dazukommt, wird der Zustand auf die Zielstruktur umgestellt. Stand nach 1b: `src/lib/settings.ts` speichert den Ordner, `src/routes/+page.ts` prüft beim Start Ordner und Berechtigung und reicht den Ordner als `data.dataDir` an die Seite. Das funktioniert, passt aber nicht zum Modell aus Schritt 2.
+
+**Grundsätze**
+
+- **Jede Information liegt an genau einer Stelle**, in einer Klasse mit `$state`. Seiten und Komponenten lesen direkt daraus (`settings.dataDir`, `library.articles`), nicht aus `data` von `load`. Sonst gibt es den Zustand doppelt, und `data` veraltet, bis `load` erneut läuft.
+- **`load` nur als Türsteher:** ein `src/routes/+layout.ts` ruft `await init()` auf und leitet mit `redirect(307, "/onboarding")` weiter, wenn Ordner oder Berechtigung fehlen. Es gibt nichts zurück. Vorteil gegenüber `onMount`: Die Seite erscheint erst, wenn alles bereit ist, ohne kurzes Aufblitzen. `init()` muss sich merken, dass es schon gelaufen ist, weil `load` bei Navigationen erneut laufen kann. (Die Dev-Warnung `window_fetch_in_load` bleibt dabei bestehen, sie ist harmlos.)
+- **Mehrere kleine Klassen statt einer großen**, je eine pro Aufgabe. Jede Datei exportiert eine Instanz (`export const settings = new Settings()`), `Article` nur die Klasse.
+- **Abhängigkeiten nur in eine Richtung:** `library` darf `settings.dataDir` lesen, `settings` weiß nichts von `library`.
+- **Logik ohne Zustand gehört nicht in die Klassen:** Dateien lesen, JSON prüfen, HTML für Highlights verändern sind normale Funktionen in eigenen Modulen bzw. Rust-Befehle (`load_library`, `write_json`). Die Klassen rufen sie auf und halten nur das Ergebnis. So bleiben sie schlank, und die Funktionen sind ohne Svelte testbar.
+
+**Aufteilung**
+
+```
+src/lib/core/
+  index.ts              # init(): settings.load(), storage.check(), … in fester Reihenfolge
+  settings.svelte.ts    # Datenordner, Reader-Einstellungen; plugin-store (ersetzt src/lib/settings.ts)
+  storage.svelte.ts     # Berechtigung, Ordnerwahl (nutzt src/lib/storage-access.ts)
+  library.svelte.ts     # Liste der Article-Objekte, Laden aus dem Ordner, Suche/Filter, $derived
+  article.svelte.ts     # class Article: Metadaten, Highlights, Notizen, eigener Autosave
+  import.svelte.ts      # Import aus Download-Ordner / Deep Link (später)
+src/lib/files.ts, src/lib/highlights.ts, …   # reine Funktionen ohne $state
+```
+
+Angelegt wird jeweils nur, was gerade gebraucht wird: `settings` und `storage` jetzt, `library` und `article` in 2d, `import` bei der eigentlichen Umsetzung.
+
+**Aufgaben**
+
+- [ ] `src/lib/core/settings.svelte.ts`: Klasse `Settings` mit `dataDir = $state<string | null>(null)`, `load()` und `setDataDir(path)` über `plugin-store`. `src/lib/settings.ts` entfällt.
+- [ ] `src/lib/core/storage.svelte.ts`: Klasse `StorageAccess` (nicht `Storage`, das ist schon ein Browser-Typ) mit `granted = $state<boolean | null>(null)`, `check()`, `request()` und `chooseFolder()` (schreibt über `settings.setDataDir`). Die Plugin-Aufrufe bleiben in `src/lib/storage-access.ts`.
+- [ ] `src/lib/core/index.ts`: `init()` lädt Einstellungen und prüft die Berechtigung, nur beim ersten Aufruf; dazu ein `ready` (Ordner gesetzt und Zugriff erteilt).
+- [ ] `src/routes/+layout.ts` (enthält bisher nur `ssr = false`) um ein `load` erweitern: ruft `await init()` auf und leitet ohne `ready` zu `/onboarding` weiter (außer auf `/onboarding` selbst). `src/routes/+page.ts` entfällt.
+- [ ] Onboarding und Bibliothek lesen nur noch aus `settings`/`storage` und rufen deren Methoden auf; kein `data` aus `load` mehr.
+
+**Fertig, wenn** sich die App auf dem Gerät genauso verhält wie nach 1b (Onboarding beim ersten Start, danach direkt die Liste), aber kein Zustand mehr außerhalb von `src/lib/core/` gehalten wird.
 
 ---
 
@@ -90,6 +132,8 @@ Lesen allein beweist nicht, dass die App auch speichern darf.
 - [ ] Test: eine Datei `_spike-test.json` in den Datenordner schreiben, wieder lesen, löschen.
 
 ### 2d Reaktives Modell
+
+Nach der Struktur aus 1c: `library` liest `settings.dataDir`, wird in `init()` geladen, und Seiten lesen direkt aus den Klassen.
 
 - [ ] `src/lib/core/article.svelte.ts`: Klasse `Article` mit `meta`, `highlights`, `notes` als `$state` (Svelte-5-Runen statt der alten `writable`-Stores).
 - [ ] `src/lib/core/library.svelte.ts`: `Library` mit `articles = $state<Article[]>([])` und mindestens einem `$derived` (z. B. `tagNames`), um zu prüfen, dass die Ableitung reagiert.

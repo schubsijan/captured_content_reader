@@ -1,0 +1,17 @@
+[package]
+name = "tauri-plugin-storage-access"
+version = "0.1.0"
+description = "Vollzugriff auf den Speicher (MANAGE_EXTERNAL_STORAGE) prüfen und anfragen"
+authors = ["schubsijan"]
+edition = "2024"
+links = "tauri-plugin-storage-access"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-dialog = "2"

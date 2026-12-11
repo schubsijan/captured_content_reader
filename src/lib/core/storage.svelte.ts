@@ -1,7 +1,9 @@
-import { hasAllFilesAccess, pickFolder, requestAllFilesAccess } from "#lib/storage-access.js";
+import { invoke } from "@tauri-apps/api/core";
 import { settings } from "./settings.svelte.js";
 
-// Speicherzugriff: Berechtigung „Zugriff auf alle Dateien“ und Wahl des Datenordners.
+// Speicherzugriff: Berechtigung „Zugriff auf alle Dateien“ und Wahl des Datenordners,
+// über das lokale Plugin `src-tauri/plugins/storage-access`. Auf Linux gilt der
+// Zugriff immer als erteilt.
 // (Nicht `Storage` genannt, das ist schon ein Browser-Typ.)
 
 class StorageAccess {
@@ -9,17 +11,23 @@ class StorageAccess {
   granted = $state<boolean | null>(null);
 
   async check(): Promise<void> {
-    this.granted = await hasAllFilesAccess();
+    this.granted = await invoke<boolean>("plugin:storage-access|has_all_files_access");
   }
 
-  /** Öffnet die Systemeinstellung und übernimmt das Ergebnis nach der Rückkehr. */
+  /**
+   * Öffnet die Systemeinstellung „Zugriff auf alle Dateien“ und übernimmt nach
+   * der Rückkehr, ob der Zugriff jetzt erteilt ist.
+   */
   async request(): Promise<void> {
-    this.granted = await requestAllFilesAccess();
+    this.granted = await invoke<boolean>("plugin:storage-access|request_all_files_access");
   }
 
-  /** Lässt den Nutzer einen Ordner wählen und speichert ihn. Liefert den Pfad, `null` bei Abbruch. */
+  /**
+   * Lässt den Nutzer einen Ordner wählen und speichert dessen Dateipfad
+   * (z. B. `/storage/emulated/0/Documents/CCR`). Liefert den Pfad, `null` bei Abbruch.
+   */
   async chooseFolder(): Promise<string | null> {
-    const path = await pickFolder();
+    const path = await invoke<string | null>("plugin:storage-access|pick_folder");
     // Zur Prüfung auf Android: kommt ein normaler Pfad zurück?
     console.log("pickFolder →", path);
     if (path) await settings.setDataDir(path);

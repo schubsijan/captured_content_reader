@@ -89,7 +89,7 @@ Bevor weiterer Code dazukommt, wird der Zustand auf die Zielstruktur umgestellt.
 src/lib/core/
   index.ts              # init(): settings.load(), storage.check(), … in fester Reihenfolge
   settings.svelte.ts    # Datenordner, Reader-Einstellungen; plugin-store (ersetzt src/lib/settings.ts)
-  storage.svelte.ts     # Berechtigung, Ordnerwahl (nutzt src/lib/storage-access.ts)
+  storage.svelte.ts     # Berechtigung, Ordnerwahl (ruft das Plugin storage-access direkt auf)
   library.svelte.ts     # Liste der Article-Objekte, Laden aus dem Ordner, Suche/Filter, $derived
   article.svelte.ts     # class Article: Metadaten, Highlights, Notizen, eigener Autosave
   import.svelte.ts      # Import aus Download-Ordner / Deep Link (später)
@@ -101,7 +101,7 @@ Angelegt wird jeweils nur, was gerade gebraucht wird: `settings` und `storage` j
 **Aufgaben**
 
 - [x] `src/lib/core/settings.svelte.ts`: Klasse `Settings` mit `dataDir = $state<string | null>(null)`, `load()` und `setDataDir(path)` über `plugin-store`. `src/lib/settings.ts` entfällt.
-- [x] `src/lib/core/storage.svelte.ts`: Klasse `StorageAccess` (nicht `Storage`, das ist schon ein Browser-Typ) mit `granted = $state<boolean | null>(null)`, `check()`, `request()` und `chooseFolder()` (schreibt über `settings.setDataDir`). Die Plugin-Aufrufe bleiben in `src/lib/storage-access.ts`.
+- [x] `src/lib/core/storage.svelte.ts`: Klasse `StorageAccess` (nicht `Storage`, das ist schon ein Browser-Typ) mit `granted = $state<boolean | null>(null)`, `check()`, `request()` und `chooseFolder()` (schreibt über `settings.setDataDir`). Die Plugin-Aufrufe (`invoke("plugin:storage-access|…")`) stehen direkt in der Klasse, `src/lib/storage-access.ts` entfällt.
 - [x] `src/lib/core/index.ts`: `init()` lädt Einstellungen und prüft die Berechtigung, nur beim ersten Aufruf; dazu ein `ready` (umgesetzt als `isReady()`) (Ordner gesetzt und Zugriff erteilt).
 - [x] `src/routes/+layout.ts` (enthält bisher nur `ssr = false`) um ein `load` erweitern: ruft `await init()` auf und leitet ohne `ready` zu `/onboarding` weiter (außer auf `/onboarding` selbst). `src/routes/+page.ts` entfällt.
 - [x] Onboarding und Bibliothek lesen nur noch aus `settings`/`storage` und rufen deren Methoden auf; kein `data` aus `load` mehr.
@@ -116,39 +116,76 @@ Vorbild: `lib/models/*.dart`, `lib/services/library_sync_service.dart`.
 
 ### 2a Typen
 
-- [ ] `src/lib/core/types.ts`: `ArticleMeta`, `Highlight`, `ArticleNote`. Feldnamen **exakt** wie in den JSON-Dateien der Flutter-Version (Schreibweise der Keys in echten `meta.json`-Dateien gegenprüfen, nicht nur im Dart-Code).
+- [x] `src/lib/core/types.ts`: `ArticleMeta`, `Highlight`, `ArticleNote`. Feldnamen **exakt** wie in den JSON-Dateien der Flutter-Version (Schreibweise der Keys in echten `meta.json`-Dateien gegenprüfen, nicht nur im Dart-Code).
 
 ### 2b Rust-Befehl `load_library(root)`
 
-- [ ] Liest in einem Durchgang alle Unterordner von `root` und darin `meta.json`, `highlights.json`, `notes.json` (nicht `content.html`).
-- [ ] Gibt pro Artikel die Rohdaten **und** Fehler pro Datei zurück (Datei fehlt / nicht lesbar / kein gültiges JSON), statt beim ersten Fehler abzubrechen.
-- [ ] Ordner ohne `meta.json` überspringen und melden.
+- [x] Liest in einem Durchgang alle Unterordner von `root` und darin `meta.json`, `highlights.json`, `notes.json` (nicht `content.html`).
+- [x] Gibt pro Artikel die Rohdaten **und** Fehler pro Datei zurück (Datei fehlt / nicht lesbar / kein gültiges JSON), statt beim ersten Fehler abzubrechen.
+- [x] Ordner ohne `meta.json` überspringen und melden.
+- [x] **Geändert:** Laden in drei Stufen nach Bedarf, parallel über `rayon` (siehe `src-tauri/src/files.rs`): `load_library` liest nur `meta.json` (Liste), `load_annotation_summaries` danach im Hintergrund Anzahl und Tags aus Highlights/Notizen (`library.annotationsReady` für das spätere Tag-Formular), `load_annotations` die vollständigen Highlights/Notizen beim Öffnen eines Artikels (`reader/[id]/+page.ts`). Die Liste ist virtualisiert (`src/lib/components/virtual-list.svelte`).
 
 ### 2c Schreibtest `write_json(path, data)`
 
 Lesen allein beweist nicht, dass die App auch speichern darf.
 
-- [ ] Rust-Befehl, der atomar schreibt (`.tmp` + `rename`).
-- [ ] Test: eine Datei `_spike-test.json` in den Datenordner schreiben, wieder lesen, löschen.
+- [x] Rust-Befehl, der atomar schreibt (`.tmp` + `rename`).
+- [x] Test: eine Datei `_spike-test.json` in den Datenordner schreiben, wieder lesen, löschen.
 
 ### 2d Reaktives Modell
 
 Nach der Struktur aus 1c: `library` liest `settings.dataDir`, wird in `init()` geladen, und Seiten lesen direkt aus den Klassen.
 
-- [ ] `src/lib/core/article.svelte.ts`: Klasse `Article` mit `meta`, `highlights`, `notes` als `$state` (Svelte-5-Runen statt der alten `writable`-Stores).
-- [ ] `src/lib/core/library.svelte.ts`: `Library` mit `articles = $state<Article[]>([])` und mindestens einem `$derived` (z. B. `tagNames`), um zu prüfen, dass die Ableitung reagiert.
-- [ ] Beim Start `load_library` aufrufen und das Modell füllen.
+- [x] `src/lib/core/article.svelte.ts`: Klasse `Article` mit `meta`, `highlights`, `notes` als `$state` (Svelte-5-Runen statt der alten `writable`-Stores).
+- [x] `src/lib/core/library.svelte.ts`: `Library` mit `articles = $state<Article[]>([])` und mindestens einem `$derived` (z. B. `tagNames`), um zu prüfen, dass die Ableitung reagiert.
+- [x] Beim Start `load_library` aufrufen und das Modell füllen. (`init()` lädt, wenn alles bereit ist; nach dem Onboarding lädt das Layout über `library.ensureLoaded()` nach.)
 
 ### 2e Einfache Liste
 
-- [ ] Route `/`: Liste mit Titel, `siteName`, `savedAt` und Anzahl der Highlights, Tippen öffnet `/reader/[id]`.
-- [ ] Debug-Ansicht: rohes JSON eines Artikels ausklappbar (`<pre>{JSON.stringify(...)}</pre>`).
-- [ ] Ladefehler aus 2b sichtbar auflisten.
+- [x] Route `/`: Liste mit Titel, `siteName`, `savedAt` und Anzahl der Highlights, Tippen öffnet `/reader/[id]`.
+- [x] Debug-Ansicht: rohes JSON eines Artikels ausklappbar (`<pre>{JSON.stringify(...)}</pre>`).
+- [x] Ladefehler aus 2b sichtbar auflisten.
 
 **Messen**
-- [ ] Ladezeit von `load_library` auf dem Handy mit dem echten Datenbestand (Anzahl Artikel + ms notieren).
+- [x] Ladezeit von `load_library` gemessen, nur auf dem Emulator (siehe 2f); eine Messung auf dem Handy entfällt. Die Messbefehle sind wieder entfernt, die Liste zeigt weiter die Ladezeit an.
 
 **Fertig, wenn** alle Artikel der Kopie in der Liste erscheinen, die Ladezeit akzeptabel ist (Richtwert: unter 1 s) und der Schreibtest klappt.
+
+### 2f Entscheidungen zum Datenladen
+
+Gemessen auf dem Emulator (Debug-Build) mit 400 echten und 4000 kopierten Artikeln (`/sdcard/Documents/CCR-Test`, `CCR-Scale`).
+
+**Wohin die Zeit geht** (4000 Artikel, nur `meta.json`, parallel):
+
+| Teil | Zeit |
+|---|---|
+| Ordner auflisten | ~70 ms |
+| alle `meta.json` öffnen und lesen (2 MB) | ~320 ms |
+| JSON parsen, alle Felder / nur 3 Felder | ~16 ms / ~7 ms |
+| für IPC serialisieren, alle Felder (1,8 MB) / 3 Felder (0,56 MB) | ~65 ms / ~18 ms |
+| Liste mit 4000 Einträgen zeichnen, ohne / mit Virtualisierung | ~1050 ms / ~110 ms |
+
+Kosten entstehen pro **geöffneter Datei**, nicht pro Feld oder Byte. Daraus folgt:
+
+- **Laden nach Dateien trennen, nicht nach Feldern.** Liste: nur `meta.json`, aber vollständig (nur 3 Felder spart ~15 %, fast nur beim IPC). Highlights/Notizen erst beim Öffnen. Tags und Anzahlen aus Highlights/Notizen im Hintergrund direkt nach dem Start (`library.annotationsReady`); das spätere Tag-Formular zeigt einen Ladebalken, falls sie beim Öffnen noch nicht da sind.
+- **Parallel lesen** (`rayon`): halbiert ungefähr die Lesezeit.
+- **Liste virtualisieren**: feste Zeilenhöhe, nur sichtbare Zeilen im DOM.
+
+**Verworfen**
+
+- **Anderes gesynctes Format.** Das bisherige Format (ein Ordner je Artikel mit `meta.json`, `highlights.json`, `notes.json`, `content.html`) bleibt die Quelle der Wahrheit: syncthing-tauglich (getrennte Dateien → weniger Konflikte, wenn zwei Geräte Verschiedenes ändern), lesbar, kompatibel mit Flutter.
+  - Alles in einer Datei je Artikel: spart wenig, aber mehr Sync-Konflikte.
+  - Eine gemeinsame `library.json` oder SQLite im Sync-Ordner: Konflikte bzw. kaputte Datenbank bei Dateisync.
+  - Binärformat (z. B. MessagePack): Parsen ist nur ~3 % der Zeit.
+  - Feste Zeilen (z. B. Zeile 2 = Autor): Die Datei wird ohnehin ganz gelesen (~500 Byte, kleiner als eine Speicherseite); dazu Probleme mit Zeilenumbrüchen, Listen und neuen Feldern.
+- **Seitenweise laden (erst die neuesten 20 `meta.json`, Rest beim Scrollen).** Um die neuesten zu kennen, braucht es `savedAt` aller Artikel, also alle `meta.json`. Ordnernamen sind UUID v4 ohne Zeit; Änderungsdaten von Datei oder Ordner taugen nicht (ändern sich beim Bearbeiten bzw. sind je Gerät verschieden). Ginge nur mit Zeit im Ordnernamen (UUID v7 o. Ä.), was Add-on, Bestand und Flutter-App betrifft, und spart bei 400 Artikeln ~50 ms. Gesamtzahl, Tags, Filter, Suche und andere Sortierungen brauchen ohnehin alle Metadaten.
+
+**Für später: lokaler Cache und Suche** (wenn der Bestand auf mehrere tausend Artikel wächst oder die Suche kommt)
+
+- **Cache:** SQLite im App-Datenordner, **nicht gesynct**, jederzeit aus den Dateien neu aufbaubar. Enthält je Artikel `meta`, die Kurzfassung der Highlights/Notizen und das Änderungsdatum des Ordners. Start liest nur den Cache (einige zehn ms, unabhängig von der Größe), danach prüft Rust im Hintergrund die Änderungsdaten und liest nur geänderte Ordner neu. Prüfen, ob die Flutter-App atomar schreibt (dann reicht das Änderungsdatum des Ordners, sonst die der Dateien).
+- **Filter auf Metadaten** (Tags, Autoren, Seite, `publishedAt`, gelesen): in JS über das Modell im Speicher, wenige ms auch bei 10.000 Artikeln. Kleiner Parser für Abfragen mit AND/OR/Klammern (z. B. `tag:KI AND (autor:Kagan OR seite:faz.net) nach:2026-01`) → Syntaxbaum → Prüffunktion; reine Funktionen, testbar. Eine Filter-Oberfläche (Chips) erzeugt denselben Syntaxbaum.
+- **Volltextsuche** (`content.html`, Highlight- und Notiztexte): SQLite FTS5 (`rusqlite`) in derselben Cache-Datenbank. Text aus dem HTML ziehen, inkrementell über die Änderungsdaten aktualisieren, Erstaufbau im Hintergrund. FTS liefert IDs (und Ausschnitte), JS verknüpft sie mit den Metadaten-Filtern über Mengen (AND = Schnitt, OR = Vereinigung).
+- **Offene Fragen dazu:** Trifft `tag:X` auch Artikel, bei denen nur ein Highlight/eine Notiz den Tag trägt? Autoren für die Suche vereinheitlichen (Groß-/Kleinschreibung, „Nachname, Vorname“, Akzente wie „Žižek“)? Abfragesprache, Chips oder beides?
 
 ---
 
@@ -226,6 +263,8 @@ Wenn alle Schritte bestanden sind, mit der Reihenfolge der eigentlichen Umsetzun
 5. Import (Deep Link, dann Linux-Server, dann Fallback im Add-on)
 6. Android abschließen (Benachrichtigungen, Syncthing-Konflikte), Flutter-App ablösen
 
+Lokaler Cache und Suche (siehe 2f) kommen dazu, sobald die Suche ansteht oder der Bestand mehrere tausend Artikel erreicht.
+
 ---
 
 ## Ergebnisse
@@ -235,8 +274,8 @@ Wenn alle Schritte bestanden sind, mit der Reihenfolge der eigentlichen Umsetzun
 | 0 Grundgerüst auf dem Gerät | | |
 | 1a Berechtigung | | |
 | 1b Ordnerwahl | | Rückgabe des Pickers: |
-| 2b `load_library` | | Artikel: · Ladezeit: ms |
-| 2c Schreibtest | | |
+| 2b `load_library` | funktioniert (Emulator) | Artikel: 400 + 3 Testfälle (leer, kaputtes JSON, Pflichtfeld fehlt), alle richtig gemeldet · Ladezeit Emulator, Debug-Build: Rust ~180 ms, gesamt ~220 ms. 4000 Artikel: seriell ~1,4 s, parallel (rayon) ~0,6–0,8 s, nur `meta.json` parallel ~0,5 s. Liste mit 4000 Einträgen zeichnen: ~1 s, virtualisiert ~0,1 s. |
+| 2c Schreibtest | funktioniert (Emulator) | schreiben + lesen + löschen 28 ms |
 | 3 HTML anzeigen | | großer Artikel: MB, Ladezeit: |
 | 4a `contentDocument` / Styles | | |
 | 4b Highlight einpacken | | |

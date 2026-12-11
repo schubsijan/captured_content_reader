@@ -100,11 +100,11 @@ Angelegt wird jeweils nur, was gerade gebraucht wird: `settings` und `storage` j
 
 **Aufgaben**
 
-- [ ] `src/lib/core/settings.svelte.ts`: Klasse `Settings` mit `dataDir = $state<string | null>(null)`, `load()` und `setDataDir(path)` über `plugin-store`. `src/lib/settings.ts` entfällt.
-- [ ] `src/lib/core/storage.svelte.ts`: Klasse `StorageAccess` (nicht `Storage`, das ist schon ein Browser-Typ) mit `granted = $state<boolean | null>(null)`, `check()`, `request()` und `chooseFolder()` (schreibt über `settings.setDataDir`). Die Plugin-Aufrufe bleiben in `src/lib/storage-access.ts`.
-- [ ] `src/lib/core/index.ts`: `init()` lädt Einstellungen und prüft die Berechtigung, nur beim ersten Aufruf; dazu ein `ready` (Ordner gesetzt und Zugriff erteilt).
-- [ ] `src/routes/+layout.ts` (enthält bisher nur `ssr = false`) um ein `load` erweitern: ruft `await init()` auf und leitet ohne `ready` zu `/onboarding` weiter (außer auf `/onboarding` selbst). `src/routes/+page.ts` entfällt.
-- [ ] Onboarding und Bibliothek lesen nur noch aus `settings`/`storage` und rufen deren Methoden auf; kein `data` aus `load` mehr.
+- [x] `src/lib/core/settings.svelte.ts`: Klasse `Settings` mit `dataDir = $state<string | null>(null)`, `load()` und `setDataDir(path)` über `plugin-store`. `src/lib/settings.ts` entfällt.
+- [x] `src/lib/core/storage.svelte.ts`: Klasse `StorageAccess` (nicht `Storage`, das ist schon ein Browser-Typ) mit `granted = $state<boolean | null>(null)`, `check()`, `request()` und `chooseFolder()` (schreibt über `settings.setDataDir`). Die Plugin-Aufrufe bleiben in `src/lib/storage-access.ts`.
+- [x] `src/lib/core/index.ts`: `init()` lädt Einstellungen und prüft die Berechtigung, nur beim ersten Aufruf; dazu ein `ready` (umgesetzt als `isReady()`) (Ordner gesetzt und Zugriff erteilt).
+- [x] `src/routes/+layout.ts` (enthält bisher nur `ssr = false`) um ein `load` erweitern: ruft `await init()` auf und leitet ohne `ready` zu `/onboarding` weiter (außer auf `/onboarding` selbst). `src/routes/+page.ts` entfällt.
+- [x] Onboarding und Bibliothek lesen nur noch aus `settings`/`storage` und rufen deren Methoden auf; kein `data` aus `load` mehr.
 
 **Fertig, wenn** sich die App auf dem Gerät genauso verhält wie nach 1b (Onboarding beim ersten Start, danach direkt die Liste), aber kein Zustand mehr außerhalb von `src/lib/core/` gehalten wird.
 

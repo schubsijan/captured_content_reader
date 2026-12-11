@@ -1,27 +1,15 @@
 <script lang="ts">
   // Onboarding: Berechtigung + Ordnerwahl (Spike, Schritt 1)
-  import { onMount } from "svelte";
   import { goto } from "$app/navigation";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
-  import { hasAllFilesAccess, pickFolder, requestAllFilesAccess } from "#lib/storage-access.js";
-  import { getDataDir, setDataDir } from "#lib/settings.js";
+  import { isReady, settings, storage } from "#lib/core/index.js";
 
-  // null = wird noch geprüft
-  let granted = $state<boolean | null>(null);
-  let dataDir = $state<string | null>(null);
+  // Zustand liegt in `settings` und `storage` (geladen von `init()` im Layout).
   let busy = $state(false);
   let error = $state<string | null>(null);
 
-  onMount(async () => {
-    try {
-      [granted, dataDir] = await Promise.all([hasAllFilesAccess(), getDataDir()]);
-    } catch (e) {
-      error = String(e);
-    }
-  });
-
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<unknown>) {
     busy = true;
     error = null;
     try {
@@ -33,21 +21,8 @@
     }
   }
 
-  const request = () =>
-    run(async () => {
-      granted = await requestAllFilesAccess();
-    });
-
-  const choose = () =>
-    run(async () => {
-      const path = await pickFolder();
-      // Zur Prüfung auf Android: kommt ein normaler Pfad zurück?
-      console.log("pickFolder →", path);
-      if (path) {
-        await setDataDir(path);
-        dataDir = path;
-      }
-    });
+  const request = () => run(() => storage.request());
+  const choose = () => run(() => storage.chooseFolder());
 </script>
 
 <main class="flex flex-col gap-4 p-4">
@@ -62,9 +37,9 @@
       </Card.Description>
     </Card.Header>
     <Card.Content>
-      {#if granted === null}
+      {#if storage.granted === null}
         <p class="text-muted-foreground text-sm">Wird geprüft …</p>
-      {:else if granted}
+      {:else if storage.granted}
         <p class="text-sm">✓ Zugriff erteilt.</p>
       {:else}
         <p class="text-muted-foreground text-sm">
@@ -73,14 +48,14 @@
         </p>
       {/if}
     </Card.Content>
-    {#if granted === false}
+    {#if storage.granted === false}
       <Card.Footer>
         <Button onclick={request} disabled={busy}>Zugriff erlauben</Button>
       </Card.Footer>
     {/if}
   </Card.Root>
 
-  <Card.Root class={granted ? "" : "opacity-50"}>
+  <Card.Root class={storage.granted ? "" : "opacity-50"}>
     <Card.Header>
       <Card.Title>2. Datenordner</Card.Title>
       <Card.Description>
@@ -88,15 +63,15 @@
       </Card.Description>
     </Card.Header>
     <Card.Content>
-      {#if dataDir}
-        <p class="text-sm break-all">✓ {dataDir}</p>
+      {#if settings.dataDir}
+        <p class="text-sm break-all">✓ {settings.dataDir}</p>
       {:else}
         <p class="text-muted-foreground text-sm">Noch kein Ordner gewählt.</p>
       {/if}
     </Card.Content>
     <Card.Footer class="gap-2">
-      <Button variant={dataDir ? "outline" : "default"} onclick={choose} disabled={!granted || busy}>
-        {dataDir ? "Anderen Ordner wählen" : "Ordner wählen"}
+      <Button variant={settings.dataDir ? "outline" : "default"} onclick={choose} disabled={!storage.granted || busy}>
+        {settings.dataDir ? "Anderen Ordner wählen" : "Ordner wählen"}
       </Button>
     </Card.Footer>
   </Card.Root>
@@ -105,5 +80,5 @@
     <p class="text-destructive text-sm">{error}</p>
   {/if}
 
-  <Button onclick={() => goto("/")} disabled={!granted || !dataDir}>Weiter zur Bibliothek</Button>
+  <Button onclick={() => goto("/")} disabled={!isReady()}>Weiter zur Bibliothek</Button>
 </main>
